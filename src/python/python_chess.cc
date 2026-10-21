@@ -70,6 +70,12 @@ py::list UciMovesToChessMoves(const std::vector<std::string>& uci_moves) {
     return result;
 }
 
+py::object ToMove(const std::string& uci) {
+  if (uci.empty()) return py::none();
+  py::object chess_module = py::module::import("chess");
+  return chess_module.attr("Move").attr("from_uci")(uci);
+}
+
 py::object ToBoard(const GameState& gs) {
   py::object chess_module = py::module::import("chess");
 

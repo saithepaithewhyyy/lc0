@@ -37,6 +37,7 @@
 #include "chess/bitboard.h"
 #include "python/weights.h"
 #include "python/python_chess.h"
+#include "python/search.h"
 
 #include "utils/exception.h"
  
@@ -280,4 +281,117 @@ PYBIND11_MODULE(backends, m) {
       lczero::python::python_chess::PushMove(gs, move);
     }
   }, py::arg("move"));
+
+
+  // Search bindings
+  
+  // SearchResult
+  py::class_<lczero::python::SearchInfo>(m, "SearchInfo")
+    .def_readonly("depth", &lczero::python::SearchInfo::depth)
+    .def_readonly("seldepth", &lczero::python::SearchInfo::seldepth)
+    .def_readonly("nodes", &lczero::python::SearchInfo::nodes)
+    .def_readonly("nps", &lczero::python::SearchInfo::nps)
+    .def_readonly("time_ms", &lczero::python::SearchInfo::time_ms)
+    .def_readonly("hashfull", &lczero::python::SearchInfo::hashfull)
+    .def_readonly("tb_hits", &lczero::python::SearchInfo::tb_hits)
+    .def_readonly("multipv", &lczero::python::SearchInfo::multipv)
+    .def_readonly("moves_left", &lczero::python::SearchInfo::moves_left)
+    .def_readonly("score", &lczero::python::SearchInfo::score)
+    .def_readonly("mate", &lczero::python::SearchInfo::mate)
+    .def_readonly("wdl", &lczero::python::SearchInfo::wdl)
+    .def_property_readonly("pv", [](const lczero::python::SearchInfo& i) {
+      py::list pv;
+      for (const auto& m : i.pv) pv.append(lczero::python::python_chess::ToMove(m));
+      return pv;
+    });
+
+  py::class_<lczero::python::Limits>(m, "Limits")
+      .def(py::init([](std::optional<int> nodes, std::optional<int> depth,
+                       std::optional<int> mate, std::optional<int> movestogo,
+                       std::optional<int64_t> movetime,
+                       std::optional<int64_t> wtime,
+                       std::optional<int64_t> btime,
+                       std::optional<int64_t> winc,
+                       std::optional<int64_t> binc,
+                       std::vector<std::string> searchmoves, bool infinite) {
+             lczero::python::Limits l;
+             l.nodes = nodes;
+             l.depth = depth;
+             l.mate = mate;
+             l.movestogo = movestogo;
+             l.movetime = movetime;
+             l.wtime = wtime;
+             l.btime = btime;
+             l.winc = winc;
+             l.binc = binc;
+             l.searchmoves = std::move(searchmoves);
+             l.infinite = infinite;
+             return l;
+           }),
+           py::kw_only(), py::arg("nodes") = std::nullopt,
+           py::arg("depth") = std::nullopt, py::arg("mate") = std::nullopt,
+           py::arg("movestogo") = std::nullopt,
+           py::arg("movetime") = std::nullopt, py::arg("wtime") = std::nullopt,
+           py::arg("btime") = std::nullopt, py::arg("winc") = std::nullopt,
+           py::arg("binc") = std::nullopt,
+           py::arg("searchmoves") = std::vector<std::string>{},
+           py::arg("infinite") = false)
+      .def_readwrite("nodes", &lczero::python::Limits::nodes)
+      .def_readwrite("depth", &lczero::python::Limits::depth)
+      .def_readwrite("mate", &lczero::python::Limits::mate)
+      .def_readwrite("movestogo", &lczero::python::Limits::movestogo)
+      .def_readwrite("movetime", &lczero::python::Limits::movetime)
+      .def_readwrite("wtime", &lczero::python::Limits::wtime)
+      .def_readwrite("btime", &lczero::python::Limits::btime)
+      .def_readwrite("winc", &lczero::python::Limits::winc)
+      .def_readwrite("binc", &lczero::python::Limits::binc)
+      .def_readwrite("searchmoves", &lczero::python::Limits::searchmoves)
+      .def_readwrite("infinite", &lczero::python::Limits::infinite);
+  
+  py::class_<lczero::python::Search> search(m, "Search");
+  search.def(py::init<const std::optional<std::string>&,
+                      const std::optional<std::string>&, const std::string&>(),
+             py::arg("weights") = std::nullopt,
+             py::arg("backend") = std::nullopt,
+             py::arg("algorithm") = "classic");
+  search.def("stop", &lczero::python::Search::stop);
+  search.def("new_game", &lczero::python::Search::new_game,
+             py::call_guard<py::gil_scoped_release>());
+  search.def("set_option", &lczero::python::Search::set_option,
+             py::arg("name"), py::arg("value"));
+
+  py::class_<lczero::python::SearchResult> search_result(m, "SearchResult");
+  search_result.def("bestmove", [](const lczero::python::SearchResult& r) {
+    return lczero::python::python_chess::ToMove(r.bestmove());
+  });
+  search_result.def("ponder", [](const lczero::python::SearchResult& r) {
+    const auto p = r.ponder();
+    return p ? lczero::python::python_chess::ToMove(*p) : py::none().cast<py::object>();
+  });
+  search_result.def("info", &lczero::python::SearchResult::info);
+    search.def("go",
+             py::overload_cast<const std::optional<std::string>&,
+                               const std::vector<std::string>&,
+                               const lczero::python::Limits&>(
+                 &lczero::python::Search::go),
+             py::arg("fen") = std::nullopt,
+             py::arg("moves") = std::vector<std::string>{},
+             py::arg("limits") = lczero::python::Limits(),
+             py::call_guard<py::gil_scoped_release>());
+  search.def("go",
+             py::overload_cast<const lczero::python::GameState&,
+                               const lczero::python::Limits&>(
+                 &lczero::python::Search::go),
+             py::arg("state"), py::arg("limits") = lczero::python::Limits(),
+             py::call_guard<py::gil_scoped_release>());
+  search.def("go",
+             [](lczero::python::Search& s, py::object board,
+                const lczero::python::Limits& limits) {
+               const auto data =
+                   lczero::python::python_chess::GetBoardData(board);
+               py::gil_scoped_release release;
+               return s.go(data.fen, data.moves, limits);
+             },
+             py::arg("board"), py::arg("limits") = lczero::python::Limits());
 }
+
